@@ -210,47 +210,65 @@ var _ = DescribeSanity("Controller Service [Controller Server]", func(sc *TestCo
 		})
 
 		It("check the presence of new volumes and absence of deleted ones in the volume list", func() {
-			// List Volumes before creating new volume.
-			vols, err := r.ListVolumes(
-				context.Background(),
-				&csi.ListVolumesRequest{})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(vols).NotTo(BeNil())
+			// isListed follows next_token through all pages, because CSI allows
+			// pagination even when max_entries is not set. It returns true as soon
+			// as volumeID is seen and false only after the last page.
+			isListed := func(volumeID string) bool {
+				seenTokens := map[string]bool{}
+				token := ""
+				for {
+					vols, err := r.ListVolumes(
+						context.Background(),
+						&csi.ListVolumesRequest{StartingToken: token})
+					Expect(err).NotTo(HaveOccurred())
+					Expect(vols).NotTo(BeNil())
 
-			totalVols := len(vols.GetEntries())
+					for _, entry := range vols.GetEntries() {
+						if entry.GetVolume().GetVolumeId() == volumeID {
+							return true
+						}
+					}
+
+					token = vols.GetNextToken()
+					if token == "" {
+						return false
+					}
+					// A repeated token would loop forever.
+					Expect(seenTokens).NotTo(HaveKey(token), "ListVolumes returned next_token %q more than once", token)
+					seenTokens[token] = true
+				}
+			}
 
 			By("creating a volume")
-			name := "sanity"
-
-			// Create a new volume.
-			req := MakeCreateVolumeReq(sc, name)
-			vol := r.MustCreateVolume(context.Background(), req)
-
-			// List volumes and check for the newly created volume.
-			vols, err = r.ListVolumes(
+			name := UniqueString("sanity-list-volumes")
+			vol := r.MustCreateVolume(
 				context.Background(),
-				&csi.ListVolumesRequest{})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(vols).NotTo(BeNil())
-			Expect(len(vols.GetEntries())).To(Equal(totalVols + 1))
+				MakeCreateVolumeReq(sc, name),
+			)
+			volumeID := vol.GetVolume().GetVolumeId()
+
+			By("checking that the created volume is listed")
+			Expect(isListed(volumeID)).To(
+				BeTrue(),
+				"created volume %q was not returned by ListVolumes",
+				volumeID,
+			)
 
 			By("deleting the volume")
-
 			delReq := &csi.DeleteVolumeRequest{
-				VolumeId: vol.GetVolume().GetVolumeId(),
+				VolumeId: volumeID,
 				Secrets:  sc.Secrets.DeleteVolumeSecret,
 			}
 
-			_, err = r.DeleteVolume(context.Background(), delReq)
+			_, err := r.DeleteVolume(context.Background(), delReq)
 			Expect(err).NotTo(HaveOccurred())
 
-			// List volumes and check if the deleted volume exists in the volume list.
-			vols, err = r.ListVolumes(
-				context.Background(),
-				&csi.ListVolumesRequest{})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(vols).NotTo(BeNil())
-			Expect(len(vols.GetEntries())).To(Equal(totalVols))
+			By("checking that the deleted volume is no longer listed")
+			Expect(isListed(volumeID)).To(
+				BeFalse(),
+				"deleted volume %q was still returned by ListVolumes",
+				volumeID,
+			)
 		})
 
 		// Disabling this below case as it is fragile and results are inconsistent
