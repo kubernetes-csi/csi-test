@@ -858,6 +858,16 @@ var _ = DescribeSanity("Node Service", func(sc *TestContext) {
 			ExpectErrorCode(rsp, err, codes.InvalidArgument)
 		})
 
+		It("should fail when volume is not found", func() {
+			rsp, err := r.NodeGetVolumeHealth(
+				context.Background(),
+				&csi.NodeGetVolumeHealthRequest{
+					VolumeId: sc.Config.IDGen.GenerateUniqueValidVolumeID(),
+				},
+			)
+			ExpectErrorCode(rsp, err, codes.NotFound)
+		})
+
 		It("should return health for a valid volume", func() {
 			name := UniqueString("sanity-node-get-volume-health")
 

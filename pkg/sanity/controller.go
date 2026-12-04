@@ -996,6 +996,19 @@ var _ = DescribeSanity("ListSnapshots [Controller Server]", func(sc *TestContext
 		}
 	})
 
+	It("should fail when an invalid starting_token is passed", func() {
+		req := &csi.ListSnapshotsRequest{
+			StartingToken: sc.Config.TestInvalidListSnapshotsStartingToken,
+		}
+
+		if sc.Secrets != nil {
+			req.Secrets = sc.Secrets.ListSnapshotsSecret
+		}
+
+		snapshots, err := r.ListSnapshots(context.Background(), req)
+		ExpectErrorCode(snapshots, err, codes.Aborted)
+	})
+
 	It("should return snapshots that match the specified snapshot id", func() {
 		// The test creates three snapshots: one that we intend to find by
 		// snapshot ID, and two unrelated ones that must not be returned by
@@ -1230,7 +1243,7 @@ var _ = DescribeSanity("GetSnapshot [Controller Server]", func(sc *TestContext) 
 		r.Cleanup()
 	})
 
-	It("should return an error", func() {
+	It("should fail when no snapshot id is provided", func() {
 
 		req := &csi.GetSnapshotRequest{}
 
@@ -1239,8 +1252,7 @@ var _ = DescribeSanity("GetSnapshot [Controller Server]", func(sc *TestContext) 
 		}
 
 		snapshot, err := r.GetSnapshot(context.Background(), req)
-		Expect(err).To(HaveOccurred())
-		Expect(snapshot).To(BeNil())
+		ExpectErrorCode(snapshot, err, codes.InvalidArgument)
 	})
 
 	It("should return snapshot that match the specified snapshot id", func() {
@@ -1277,7 +1289,7 @@ var _ = DescribeSanity("GetSnapshot [Controller Server]", func(sc *TestContext) 
 		Expect(snapshot.GetSnapshot().GetSnapshotId()).To(Equal(snapshotTarget.GetSnapshot().GetSnapshotId()))
 	})
 
-	It("should return an error when the specified snapshot id does not exist", func() {
+	It("should fail when the specified snapshot id does not exist", func() {
 
 		req := &csi.GetSnapshotRequest{SnapshotId: "none-exist-id"}
 
@@ -1286,8 +1298,7 @@ var _ = DescribeSanity("GetSnapshot [Controller Server]", func(sc *TestContext) 
 		}
 
 		snapshot, err := r.GetSnapshot(context.Background(), req)
-		Expect(err).To(HaveOccurred())
-		Expect(snapshot).To(BeNil())
+		ExpectErrorCode(snapshot, err, codes.NotFound)
 	})
 })
 
@@ -1500,12 +1511,20 @@ var _ = DescribeSanity("ExpandVolume [Controller Server]", func(sc *TestContext)
 	})
 
 	It("should fail if no capacity range is given", func() {
-		expReq := &csi.ControllerExpandVolumeRequest{
-			VolumeId: "",
-			Secrets:  sc.Secrets.ControllerExpandVolumeSecret,
-		}
+		By("creating a new volume")
+		vol := r.MustCreateVolume(context.Background(), MakeCreateVolumeReq(sc, UniqueString("sanity-expand-volume-no-capacity")))
+
+		By("expanding the volume without a capacity range")
+		expReq := MakeExpandVolumeReq(sc, vol.GetVolume().GetVolumeId())
+		expReq.CapacityRange = nil
 		rsp, err := r.ControllerExpandVolume(context.Background(), expReq)
 		ExpectErrorCode(rsp, err, codes.InvalidArgument)
+	})
+
+	It("should fail if volume does not exist", func() {
+		expReq := MakeExpandVolumeReq(sc, sc.Config.IDGen.GenerateUniqueValidVolumeID())
+		rsp, err := r.ControllerExpandVolume(context.Background(), expReq)
+		ExpectErrorCode(rsp, err, codes.NotFound)
 	})
 
 	It("should work", func() {
@@ -1656,6 +1675,15 @@ var _ = DescribeSanity("ControllerGetVolumeHealth [Controller Server]", func(sc 
 		ExpectErrorCode(rsp, err, codes.InvalidArgument)
 	})
 
+	It("should fail when the volume does not exist", func() {
+		rsp, err := r.ControllerGetVolumeHealth(
+			context.Background(),
+			&csi.ControllerGetVolumeHealthRequest{
+				VolumeId: sc.Config.IDGen.GenerateUniqueValidVolumeID(),
+			})
+		ExpectErrorCode(rsp, err, codes.NotFound)
+	})
+
 	It("should return health for a valid volume", func() {
 		name := UniqueString("sanity-controller-get-volume-health")
 		vol := r.MustCreateVolume(context.Background(), MakeCreateVolumeReq(sc, name))
@@ -1669,6 +1697,56 @@ var _ = DescribeSanity("ControllerGetVolumeHealth [Controller Server]", func(sc 
 		Expect(rsp).NotTo(BeNil())
 		Expect(rsp.GetVolumeHealth()).NotTo(BeNil())
 		Expect(rsp.GetVolumeHealth().GetVolumeId()).To(Equal(vol.GetVolume().GetVolumeId()))
+	})
+})
+
+var _ = DescribeSanity("ControllerGetVolume [Controller Server]", func(sc *TestContext) {
+	var r *Resources
+
+	BeforeEach(func() {
+		r = &Resources{
+			Context:          sc,
+			ControllerClient: csi.NewControllerClient(sc.ControllerConn),
+			NodeClient:       csi.NewNodeClient(sc.Conn),
+		}
+		if !isControllerCapabilitySupported(r, csi.ControllerServiceCapability_RPC_GET_VOLUME) {
+			Skip("ControllerGetVolume not supported")
+		}
+	})
+
+	AfterEach(func() {
+		r.Cleanup()
+	})
+
+	It("should fail when no volume id is provided", func() {
+		rsp, err := r.ControllerGetVolume(
+			context.Background(),
+			&csi.ControllerGetVolumeRequest{})
+		ExpectErrorCode(rsp, err, codes.InvalidArgument)
+	})
+
+	It("should fail when the volume does not exist", func() {
+		rsp, err := r.ControllerGetVolume(
+			context.Background(),
+			&csi.ControllerGetVolumeRequest{
+				VolumeId: sc.Config.IDGen.GenerateUniqueValidVolumeID(),
+			})
+		ExpectErrorCode(rsp, err, codes.NotFound)
+	})
+
+	It("should return appropriate values for an existing volume", func() {
+		name := UniqueString("sanity-controller-get-volume")
+		vol := r.MustCreateVolume(context.Background(), MakeCreateVolumeReq(sc, name))
+
+		rsp, err := r.ControllerGetVolume(
+			context.Background(),
+			&csi.ControllerGetVolumeRequest{
+				VolumeId: vol.GetVolume().GetVolumeId(),
+			})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rsp).NotTo(BeNil())
+		Expect(rsp.GetVolume().GetVolumeId()).To(Equal(vol.GetVolume().GetVolumeId()))
+		Expect(rsp.GetStatus()).NotTo(BeNil())
 	})
 })
 
@@ -1696,6 +1774,15 @@ var _ = DescribeSanity("ControllerListVolumeHealth [Controller Server]", func(sc
 			&csi.ControllerListVolumeHealthRequest{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rsp).NotTo(BeNil())
+	})
+
+	It("should fail when an invalid starting_token is passed", func() {
+		rsp, err := r.ControllerListVolumeHealth(
+			context.Background(),
+			&csi.ControllerListVolumeHealthRequest{
+				StartingToken: sc.Config.TestInvalidListVolumeHealthStartingToken,
+			})
+		ExpectErrorCode(rsp, err, codes.Aborted)
 	})
 })
 
