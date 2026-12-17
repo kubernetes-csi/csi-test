@@ -25,6 +25,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
 
@@ -1467,10 +1468,13 @@ var _ = DescribeSanity("CreateSnapshot [Controller Server]", func(sc *TestContex
 		snap := r.MustCreateSnapshot(context.Background(), snapReq)
 
 		// accessible_topology is optional in the response, but if the driver
-		// reports it, every returned topology must be one of the requested
-		// requisite topologies.
-		for _, topo := range snap.GetSnapshot().GetAccessibleTopology() {
-			Expect(topo).To(Equal(ni.GetAccessibleTopology()))
+		// reports it, it must include the requested requisite topology.
+		// Compare with proto.Equal: the requested topology was marshalled,
+		// which changes protobuf internal state and breaks reflect.DeepEqual.
+		if topos := snap.GetSnapshot().GetAccessibleTopology(); len(topos) > 0 {
+			Expect(topos).To(ContainElement(Satisfy(func(t *csi.Topology) bool {
+				return proto.Equal(t, ni.GetAccessibleTopology())
+			})))
 		}
 	})
 })
