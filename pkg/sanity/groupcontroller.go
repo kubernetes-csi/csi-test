@@ -162,6 +162,17 @@ var _ = DescribeSanity("GroupController Service [GroupController VolumeGroupSnap
 			)
 			ExpectErrorCode(rsp, err, codes.InvalidArgument)
 		})
+
+		It("should fail when no source volume ids are provided", func() {
+			rsp, err := r.CreateVolumeGroupSnapshot(
+				context.Background(),
+				&csi.CreateVolumeGroupSnapshotRequest{
+					Name:    UniqueString("sanity-group-snapshot-no-sources"),
+					Secrets: sc.Secrets.CreateSnapshotSecret,
+				},
+			)
+			ExpectErrorCode(rsp, err, codes.InvalidArgument)
+		})
 	})
 
 	Describe("GetVolumeGroupSnapshot", func() {

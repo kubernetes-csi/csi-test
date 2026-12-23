@@ -86,6 +86,8 @@ func main() {
 	stringVar(&config.SecretsFile, "secrets", "CSI secrets file")
 	stringVar(&config.TestVolumeAccessType, "testvolumeaccesstype", "Volume capability access type, valid values are mount or block")
 	stringVar(&config.TestInvalidListVolumesStartingToken, "testinvalidlistvolumesstartingtoken", "Invalid starting token for ListVolumes")
+	stringVar(&config.TestInvalidListSnapshotsStartingToken, "testinvalidlistsnapshotsstartingtoken", "Invalid starting token for ListSnapshots")
+	stringVar(&config.TestInvalidListVolumeHealthStartingToken, "testinvalidlistvolumehealthstartingtoken", "Invalid starting token for ControllerListVolumeHealth")
 	int64Var(&config.TestVolumeSize, "testvolumesize", "Base volume size used for provisioned volumes")
 	int64Var(&config.TestVolumeExpandSize, "testvolumeexpandsize", "Target size for expanded volumes")
 	stringVar(&config.TestVolumeParametersFile, "testvolumeparameters", "YAML file of volume parameters for provisioned volumes")
